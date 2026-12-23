@@ -64,7 +64,8 @@ def load_tmp_sales_order(doc):
 	indx = 17
 	data = []
 
-	frappe.db.sql("delete from `tabqp_tmp_sales_orders` where origin_process = '{0}'".format(doc.name))
+	frappe.db.sql("delete from `tabqp_tmp_sales_orders` where origin_process = %(origin_process)s",
+		{"origin_process": doc.name})
 
 	up_file = frappe.get_doc("File", {"file_url": doc.import_file})
 	parts = up_file.get_extension()
@@ -125,6 +126,11 @@ def load_sales_order(doc):
 	# Se asume que es un archivo por cliente
 	# Si no hay registrado un cliente se toma el cliente seleccionado por el usuario tomado del doc advanced
 	item_customer = __get_item_customer(doc.name, doc.customer, doc.company)
+
+	# Vulnerabilidad #4: la dirección de envío debe pertenecer al cliente de la orden
+	if __shipping_address_not_of_customer(doc.name, item_customer):
+
+		raise Exception("Shipping address does not belong to the customer: {}".format(doc.name))
 
 	# Se agrega validación para evitar ediciones rebuscadas que puedan generar duplicación de ordenes
 	if is_inconsistent(doc.name):
@@ -353,6 +359,11 @@ def validate_so2save(doc_name, doc_company):
 
 		msg_res += _("There is an invalid week number<br>\n")
 
+	# Vulnerabilidad #7: validar rango de descuento y precio
+	if __invalid_price_or_discount(doc_name):
+
+		msg_res += _("There are discounts outside 0-100 or negative prices<br>\n")
+
 
 	# Validar productos duplicados (distinguiendo por item_type)
 	res, prod_list = __duplicate_products(doc_name)
@@ -372,13 +383,13 @@ def is_inconsistent(doc_name):
 			CASE WHEN new_reference_1 is null or new_reference_1 = '' THEN reference_1 ELSE new_reference_1 END as res_reference_1,
 			CASE WHEN new_reference_2 is null or new_reference_2 = '' THEN reference_2 ELSE new_reference_2 END as res_reference_2
 			from tabqp_tmp_sales_orders
-			where origin_process = '{origin_process}'
+			where origin_process = %(origin_process)s
 		) as temp_so
 		group by company, category, res_reference_1, year_week, currency, res_reference_2
 		having cuenta > 1
-	""".format(origin_process=doc_name)
+	"""
 
-	data = frappe.db.sql(sql_str, as_dict=1)
+	data = frappe.db.sql(sql_str, {"origin_process": doc_name}, as_dict=1)
 
 	return data and True or False
 
@@ -389,17 +400,17 @@ def is_duplicated(doc_name, item_customer):
 		select count(*) as cuenta from
 		(select company, category, reference_1, year_week, currency, reference_2
 		from tabqp_tmp_sales_orders
-		where origin_process = '{origin_process}'
+		where origin_process = %(origin_process)s
 		group by  company, category, reference_1, year_week, currency, reference_2) as temp
 		inner join `tabSales Order` as so on so.company = temp.company and so.qp_category = temp.category
 		and so.qp_reference1 = temp.reference_1 and so.qp_year_week = temp.year_week  and so.currency = temp.currency
 		and so.qp_reference2 = temp.reference_2
-		Where so.customer = '{customer}'
+		Where so.customer = %(customer)s
 		group by so.company, so.customer, so.qp_category, so.qp_reference1, so.qp_year_week, so.currency, so.qp_reference2
 		having cuenta > 1
-	""".format(origin_process=doc_name, customer=item_customer)
+	"""
 
-	data = frappe.db.sql(sql_str, as_dict=1)
+	data = frappe.db.sql(sql_str, {"origin_process": doc_name, "customer": item_customer}, as_dict=1)
 
 	res = data and True or False
 
@@ -417,17 +428,17 @@ def is_duplicated(doc_name, item_customer):
 			year_week, currency,
 			CASE WHEN new_reference_2 is null or new_reference_2 = '' THEN reference_2 ELSE new_reference_2 END as reference_2
 			from tabqp_tmp_sales_orders
-			where origin_process = '{origin_process}'
+			where origin_process = %(origin_process)s
 			group by  company, category, reference_1, year_week, currency, reference_2) as temp
 			inner join `tabSales Order` as so on so.company = temp.company and so.qp_category = temp.category
 			and so.qp_reference1 = temp.reference_1 and so.qp_year_week = temp.year_week  and so.currency = temp.currency
 			and so.qp_reference2 = temp.reference_2
-			Where so.customer = '{customer}'
+			Where so.customer = %(customer)s
 			group by so.company, so.customer, so.qp_category, so.qp_reference1, so.qp_year_week, so.currency, so.qp_reference2
 			having cuenta > 1
-		""".format(origin_process=doc_name, customer=item_customer)
+		"""
 
-		data = frappe.db.sql(sql_str, as_dict=1)
+		data = frappe.db.sql(sql_str, {"origin_process": doc_name, "customer": item_customer}, as_dict=1)
 
 		return data and True or False
 
@@ -437,12 +448,12 @@ def get_headers(doc_name):
 	sql_str = """
 		select company, category, reference_1, year_week, currency, reference_2
 		from tabqp_tmp_sales_orders
-		where origin_process = '{origin_process}'
+		where origin_process = %(origin_process)s
 		group by company, category, reference_1, year_week, currency, reference_2
 		order by company, category, reference_1, year_week, currency, reference_2
-	""".format(origin_process=doc_name)
+	"""
 
-	data = frappe.db.sql(sql_str, as_dict=1)
+	data = frappe.db.sql(sql_str, {"origin_process": doc_name}, as_dict=1)
 
 	return data
 
@@ -453,15 +464,16 @@ def get_details(doc_name, so_header):
 		select company, customer, store, product, item_type, category, uom, price, empty_price, discount, currency,
 		shipping_address, reference_1, reference_2, reference_3, year_week, product_qty
 		from tabqp_tmp_sales_orders
-		where origin_process = '{origin_process}' and company = '{company}'
-		and category = '{category}' and reference_1 = '{reference_1}' and year_week = '{year_week}'
-		and currency = '{currency}' and reference_2 = '{reference_2}'
+		where origin_process = %(origin_process)s and company = %(company)s
+		and category = %(category)s and reference_1 = %(reference_1)s and year_week = %(year_week)s
+		and currency = %(currency)s and reference_2 = %(reference_2)s
 		order by company, category, reference_1, year_week, product, currency, reference_2
-	""".format(origin_process=doc_name, company=so_header.get('company'), category=so_header.get('category'),
-		reference_1=so_header.get('reference_1'), year_week=so_header.get('year_week'),
-		currency=so_header.get('currency'), reference_2=so_header.get('reference_2'))
+	"""
 
-	item_data = frappe.db.sql(sql_str, as_dict=1)
+	item_data = frappe.db.sql(sql_str, {
+		"origin_process": doc_name, "company": so_header.get('company'), "category": so_header.get('category'),
+		"reference_1": so_header.get('reference_1'), "year_week": so_header.get('year_week'),
+		"currency": so_header.get('currency'), "reference_2": so_header.get('reference_2')}, as_dict=1)
 
 	return item_data
 
@@ -471,16 +483,17 @@ def search_sales_order(item_customer, so_header):
 	so_sql = """
 		select name
 		from `tabSales Order`
-		where company = '{company}' and customer = '{customer}'
-		and qp_category = '{category}'
-		and currency = '{currency}'
-		and qp_reference1 = '{reference_1}' and qp_year_week = '{year_week}' and qp_reference2 = '{reference_2}'
-	""".format(company=so_header.get('company'), customer=item_customer,
-		category=so_header.get('category'),
-		reference_1=so_header.get('reference_1'), year_week=so_header.get('year_week'),
-		currency = so_header.get('currency'), reference_2=so_header.get('reference_2'))
+		where company = %(company)s and customer = %(customer)s
+		and qp_category = %(category)s
+		and currency = %(currency)s
+		and qp_reference1 = %(reference_1)s and qp_year_week = %(year_week)s and qp_reference2 = %(reference_2)s
+	"""
 
-	rec_so = frappe.db.sql(so_sql, as_dict=1)
+	rec_so = frappe.db.sql(so_sql, {
+		"company": so_header.get('company'), "customer": item_customer,
+		"category": so_header.get('category'),
+		"reference_1": so_header.get('reference_1'), "year_week": so_header.get('year_week'),
+		"currency": so_header.get('currency'), "reference_2": so_header.get('reference_2')}, as_dict=1)
 
 	return rec_so
 
@@ -493,15 +506,16 @@ def set_sales_order_upd(item_customer, data):
 		so_sql = """
 			select name
 			from `tabSales Order`
-			where company = '{company}' and customer = '{customer}'
-			and qp_category = '{category}'
-			and currency = '{currency}'
-			and qp_reference1 = '{reference_1}' and qp_year_week = '{year_week}' and qp_reference2 = '{reference_2}'
-		""".format(company=so_header.get('company'), customer=item_customer,
-			category=so_header.get('category'),
-			reference_1=so_header.get('reference_1'), year_week=so_header.get('year_week'),
-			currency = so_header.get('currency'), reference_2=so_header.get('reference_2'))
-		rec_so = frappe.db.sql(so_sql, as_dict=1)
+			where company = %(company)s and customer = %(customer)s
+			and qp_category = %(category)s
+			and currency = %(currency)s
+			and qp_reference1 = %(reference_1)s and qp_year_week = %(year_week)s and qp_reference2 = %(reference_2)s
+		"""
+		rec_so = frappe.db.sql(so_sql, {
+			"company": so_header.get('company'), "customer": item_customer,
+			"category": so_header.get('category'),
+			"reference_1": so_header.get('reference_1'), "year_week": so_header.get('year_week'),
+			"currency": so_header.get('currency'), "reference_2": so_header.get('reference_2')}, as_dict=1)
 
 		if rec_so and len(rec_so) == 1:
 			so_header['rec_so'] = rec_so[0].name
@@ -528,20 +542,26 @@ def __get_invalid_week_number(doc_name):
 	curr_week_number = str(now_iso_week_number[0]) + '-' + str(now_iso_week_number[1]).rjust(2, '0') + '-' + str(now_iso_week_number[2])
 
 	# Validar que year_week esté vigente (se verifica los dos formatos que se manejan: 'yyyy-ww' y 'yyyy-ww-wd')
+	# Vulnerabilidad #6: se agrega formato estricto (antes cualquier texto de 7 o 9 caracteres pasaba)
 	sql_str = """
 		Select year_week
 		from tabqp_tmp_sales_orders
-		where origin_process = '{origin_process}' and LENGTH(year_week) = 7 and year_week <= '{now_week_number}'
+		where origin_process = %(origin_process)s and LENGTH(year_week) = 7 and year_week <= %(now_week_number)s
 		UNION ALL
 		Select year_week
 		from tabqp_tmp_sales_orders
-		where origin_process = '{origin_process}' and LENGTH(year_week) = 9 and year_week < '{now_curr_week_number}'
+		where origin_process = %(origin_process)s and LENGTH(year_week) = 9 and year_week < %(now_curr_week_number)s
 		UNION ALL
 		Select year_week
 		from tabqp_tmp_sales_orders
-		where origin_process = '{origin_process}' and LENGTH(year_week) not in (7, 9)
-	""".format(origin_process=doc_name, now_week_number=week_number, now_curr_week_number=curr_week_number)
-	res = frappe.db.sql(sql_str, as_dict=1)
+		where origin_process = %(origin_process)s and LENGTH(year_week) not in (7, 9)
+		UNION ALL
+		Select year_week
+		from tabqp_tmp_sales_orders
+		where origin_process = %(origin_process)s
+		and year_week NOT REGEXP '^[0-9]{4}-[0-9]{2}(-[1-7])?$'
+	"""
+	res = frappe.db.sql(sql_str, {"origin_process": doc_name, "now_week_number": week_number, "now_curr_week_number": curr_week_number}, as_dict=1)
 
 	return res and True or False
 
@@ -551,12 +571,12 @@ def __duplicate_products(doc_name):
 	sql_str = """
 		select company, category, reference_1, year_week, product, item_type, currency, reference_2, count(product) as count_prod
 		from tabqp_tmp_sales_orders
-		where origin_process = '{origin_process}'
+		where origin_process = %(origin_process)s
 		group by company, category, reference_1, year_week, product, item_type, currency, reference_2
 		having count_prod > 1
-	""".format(origin_process=doc_name)
+	"""
 
-	data = frappe.db.sql(sql_str, as_dict=1)
+	data = frappe.db.sql(sql_str, {"origin_process": doc_name}, as_dict=1)
 
 	return data and True or False, [x.product for x in data]
 
@@ -570,9 +590,9 @@ def __multiple_companies(doc_name, doc_company):
 	sql_str = """
 		select distinct company
 		from tabqp_tmp_sales_orders
-		where origin_process = '{origin_process}'
-	""".format(origin_process=doc_name)
-	res = frappe.db.sql(sql_str, as_dict=1)
+		where origin_process = %(origin_process)s
+	"""
+	res = frappe.db.sql(sql_str, {"origin_process": doc_name}, as_dict=1)
 
 	if len(res) == 1 and doc_company == res[0].company:
 
@@ -584,34 +604,25 @@ def __multiple_companies(doc_name, doc_company):
 def __products_belong_to_company(doc_name):
 
 	# Los productos deben pertenecer a la compañía
-
-	result = True
-
-	sql_str = """
-		select count(product) as prodt_tot
-		from tabqp_tmp_sales_orders
-		where origin_process = '{origin_process}'
-		group by product
-	""".format(origin_process=doc_name)
-	res_prod = frappe.db.sql(sql_str, as_dict=1)
+	# Vulnerabilidad #5: antes solo se comparaba el conteo del PRIMER producto
+	# (res_prod[0] vs res[0]); un producto de otra compañía pasaba si no era el primero.
+	# Ahora se verifica que NINGÚN producto carezca de Item Default para la compañía.
 
 	sql_str = """
-		select count(tmp_so.product) as prodt_tot
+		select tmp_so.product
 		from tabqp_tmp_sales_orders tmp_so
-		inner join `tabItem Default` item_def
-		on tmp_so.product = item_def.parent and tmp_so.company = item_def.company
-		and item_def.parentfield = 'item_defaults'
-		and item_def.parenttype = 'Item'
-		where origin_process = '{origin_process}'
-		group by tmp_so.product
-	""".format(origin_process=doc_name)
-	res = frappe.db.sql(sql_str, as_dict=1)
+		where tmp_so.origin_process = %(origin_process)s
+		and not exists (
+			select 1 from `tabItem Default` item_def
+			where item_def.parent = tmp_so.product and item_def.company = tmp_so.company
+			and item_def.parentfield = 'item_defaults'
+			and item_def.parenttype = 'Item'
+		)
+		limit 1
+	"""
+	res = frappe.db.sql(sql_str, {"origin_process": doc_name}, as_dict=1)
 
-	if res_prod and res and res_prod[0]['prodt_tot'] == res[0]['prodt_tot']:
-
-		result = False
-
-	return result
+	return res and True or False
 
 def __store_belong_to_company(doc_name, doc_company):
 
@@ -622,13 +633,13 @@ def __store_belong_to_company(doc_name, doc_company):
 		select drb_tmp.store from
 		(select distinct store
 		from tabqp_tmp_sales_orders tmp_so
-		where origin_process = '{origin_process}') as drb_tmp
+		where origin_process = %(origin_process)s) as drb_tmp
 		where drb_tmp.store not in (
 			select SUBSTRING_INDEX(name, ' - ', 1) as store
 			from `tabWarehouse`
-			where company = '{company_id}')
-	""".format(origin_process=doc_name, company_id = doc_company)
-	res = frappe.db.sql(sql_str, as_dict=1)
+			where company = %(company_id)s)
+	"""
+	res = frappe.db.sql(sql_str, {"origin_process": doc_name, "company_id": doc_company}, as_dict=1)
 
 	return res and True or False
 
@@ -640,13 +651,13 @@ def __group_by_currency(doc_name):
 		Select count(currency) as curr from (
 			select company, category, reference_1, year_week, reference_2, currency
 			from tabqp_tmp_sales_orders
-			where origin_process = '{origin_process}'
+			where origin_process = %(origin_process)s
 			group by  company, category, reference_1, year_week, reference_2, currency
 		) as dbtbl
 		group by company, category, reference_1, year_week, reference_2 
 		having curr > 1
-	""".format(origin_process=doc_name)
-	res = frappe.db.sql(sql_str, as_dict=1)
+	"""
+	res = frappe.db.sql(sql_str, {"origin_process": doc_name}, as_dict=1)
 
 	return res and True or False
 
@@ -658,13 +669,13 @@ def __group_by_shipping_address(doc_name):
 		Select count(shipping_address) as ship_addr from (
 			select company, category, reference_1, year_week, shipping_address, currency, reference_2
 			from tabqp_tmp_sales_orders
-			where origin_process = '{origin_process}'
+			where origin_process = %(origin_process)s
 			group by  company, category, reference_1, year_week, shipping_address, currency, reference_2
 		) as dbtbl
 		group by company, category, reference_1, year_week, currency, reference_2
 		having ship_addr > 1
-	""".format(origin_process=doc_name)
-	res = frappe.db.sql(sql_str, as_dict=1)
+	"""
+	res = frappe.db.sql(sql_str, {"origin_process": doc_name}, as_dict=1)
 
 	result = res and True or False
 
@@ -675,14 +686,51 @@ def __group_by_shipping_address(doc_name):
 			select tso.shipping_address, addr.name
 			from tabqp_tmp_sales_orders as tso
 			left outer join tabAddress as addr on tso.shipping_address = addr.name
-			where tso.origin_process = '{origin_process}' and addr.name is Null and tso.shipping_address is not Null
+			where tso.origin_process = %(origin_process)s and addr.name is Null and tso.shipping_address is not Null
 			group by  tso.company, tso.category, tso.reference_1, tso.year_week, tso.shipping_address, tso.currency, tso.reference_2
-		""".format(origin_process=doc_name)
-		res = frappe.db.sql(sql_str, as_dict=1)
+		"""
+		res = frappe.db.sql(sql_str, {"origin_process": doc_name}, as_dict=1)
 
 		result = res and True or False
 
 	return result
+
+def __shipping_address_not_of_customer(doc_name, item_customer):
+
+	# Vulnerabilidad #4: antes solo se validaba que la dirección EXISTIERA en tabAddress.
+	# Ahora debe estar vinculada (Dynamic Link) al cliente de la orden, para evitar
+	# usar direcciones de otros clientes (fuga de datos / desvío de entregas).
+	sql_str = """
+		select distinct tso.shipping_address
+		from tabqp_tmp_sales_orders as tso
+		where tso.origin_process = %(origin_process)s
+		and tso.shipping_address is not null and tso.shipping_address != ''
+		and not exists (
+			select 1 from `tabDynamic Link` dl
+			where dl.parenttype = 'Address' and dl.parent = tso.shipping_address
+			and dl.link_doctype = 'Customer' and dl.link_name = %(customer)s
+		)
+	"""
+	res = frappe.db.sql(sql_str, {"origin_process": doc_name, "customer": item_customer}, as_dict=1)
+
+	return res and True or False
+
+
+def __invalid_price_or_discount(doc_name):
+
+	# Vulnerabilidad #7: descuento fuera de 0..100 o precio negativo generan órdenes con montos manipulados
+	sql_str = """
+		select name
+		from tabqp_tmp_sales_orders
+		where origin_process = %(origin_process)s
+		and ((discount is not null and (discount < 0 or discount > 100))
+			or (empty_price = '0' and (price is null or price < 0)))
+		limit 1
+	"""
+	res = frappe.db.sql(sql_str, {"origin_process": doc_name}, as_dict=1)
+
+	return res and True or False
+
 
 def __group_by_new_references(doc_name):
 
@@ -694,14 +742,14 @@ def __group_by_new_references(doc_name):
 			year_week, currency,
 			reference_2, new_reference_2
 			from tabqp_tmp_sales_orders
-			where origin_process = '{origin_process}'
+			where origin_process = %(origin_process)s
 			group by  company, category, reference_1, new_reference_1, year_week, currency, reference_2, new_reference_2
 		) as dbtbl
 		group by company, category, reference_1, year_week, currency, reference_2
 		having cuenta > 1
-	""".format(origin_process=doc_name)
+	"""
 
-	res = frappe.db.sql(sql_str, as_dict=1)
+	res = frappe.db.sql(sql_str, {"origin_process": doc_name}, as_dict=1)
 
 	return res and True or False
 
@@ -710,16 +758,17 @@ def __check_new_order_with_update(doc_name, item_customer, so_header):
 	so_sql = """
 		select name
 		from `tabSales Order`
-		where company = '{company}' and customer = '{customer}'
-		and qp_category = '{category}'
-		and currency = '{currency}'
-		and qp_reference1 = '{reference_1}' and qp_year_week = '{year_week}' and qp_reference2 = '{reference_2}'
-	""".format(company=so_header.get('company'), customer=item_customer,
-		category=so_header.get('category'),
-		reference_1=so_header.get('reference_1'), year_week=so_header.get('year_week'),
-		currency = so_header.get('currency'), reference_2=so_header.get('reference_2'))
+		where company = %(company)s and customer = %(customer)s
+		and qp_category = %(category)s
+		and currency = %(currency)s
+		and qp_reference1 = %(reference_1)s and qp_year_week = %(year_week)s and qp_reference2 = %(reference_2)s
+	"""
 
-	rec_so = frappe.db.sql(so_sql, as_dict=1)
+	rec_so = frappe.db.sql(so_sql, {
+		"company": so_header.get('company'), "customer": item_customer,
+		"category": so_header.get('category'),
+		"reference_1": so_header.get('reference_1'), "year_week": so_header.get('year_week'),
+		"currency": so_header.get('currency'), "reference_2": so_header.get('reference_2')}, as_dict=1)
 
 	if rec_so:
 
@@ -730,21 +779,22 @@ def __check_new_order_with_update(doc_name, item_customer, so_header):
 		sql_str = """
 			select company, category, reference_1, year_week, currency, reference_2
 			from tabqp_tmp_sales_orders
-			where origin_process = '{origin_process}'
-			and company = '{company}'
-			and category = '{category}'
-			and currency = '{currency}'
-			and reference_1 = '{reference_1}' and year_week = '{year_week}' and reference_2 = '{reference_2}'
+			where origin_process = %(origin_process)s
+			and company = %(company)s
+			and category = %(category)s
+			and currency = %(currency)s
+			and reference_1 = %(reference_1)s and year_week = %(year_week)s and reference_2 = %(reference_2)s
 			and (new_reference_1 is not null and new_reference_1 != ''
 			or new_reference_2 is not null and new_reference_2 != '')
 			group by company, category, reference_1, year_week, currency, reference_2
 			order by company, category, reference_1, year_week, currency, reference_2
-		""".format(origin_process=doc_name, company=so_header.get('company'),
-			category=so_header.get('category'),
-			reference_1=so_header.get('reference_1'), year_week=so_header.get('year_week'),
-			currency = so_header.get('currency'), reference_2=so_header.get('reference_2'))
+		"""
 
-		data = frappe.db.sql(sql_str, as_dict=1)
+		data = frappe.db.sql(sql_str, {
+			"origin_process": doc_name, "company": so_header.get('company'),
+			"category": so_header.get('category'),
+			"reference_1": so_header.get('reference_1'), "year_week": so_header.get('year_week'),
+			"currency": so_header.get('currency'), "reference_2": so_header.get('reference_2')}, as_dict=1)
 
 		return data and True or False
 
@@ -755,16 +805,17 @@ def __get_new_reference(doc_name, so_header):
 	sql_str = """
 		select reference_1, new_reference_1, reference_2, new_reference_2
 		from tabqp_tmp_sales_orders
-		where origin_process = '{origin_process}' and company = '{company}'
-		and category = '{category}' and reference_1 = '{reference_1}' and year_week = '{year_week}'
-		and currency = '{currency}' and reference_2 = '{reference_2}'
+		where origin_process = %(origin_process)s and company = %(company)s
+		and category = %(category)s and reference_1 = %(reference_1)s and year_week = %(year_week)s
+		and currency = %(currency)s and reference_2 = %(reference_2)s
 		group by company, category, reference_1, year_week, currency, reference_2
 		order by company, category, reference_1, year_week, currency, reference_2
-	""".format(origin_process=doc_name, company=so_header.get('company'), category=so_header.get('category'),
-		reference_1=so_header.get('reference_1'), year_week=so_header.get('year_week'),
-		currency=so_header.get('currency'), reference_2=so_header.get('reference_2'))
+	"""
 
-	data = frappe.db.sql(sql_str, as_dict=1)
+	data = frappe.db.sql(sql_str, {
+		"origin_process": doc_name, "company": so_header.get('company'), "category": so_header.get('category'),
+		"reference_1": so_header.get('reference_1'), "year_week": so_header.get('year_week'),
+		"currency": so_header.get('currency'), "reference_2": so_header.get('reference_2')}, as_dict=1)
 
 	ref_1 = data[0].get('new_reference_1') or data[0].get('reference_1')
 	ref_2 = data[0].get('new_reference_2') or ''
@@ -843,9 +894,9 @@ def __get_item_customer(origin_process, param_customer, param_company):
 	sql_str = """
 		select distinct customer
 		from tabqp_tmp_sales_orders
-		where origin_process = '{origin_process}'
-	""".format(origin_process=origin_process)
-	data = frappe.db.sql(sql_str, as_dict=1)
+		where origin_process = %(origin_process)s
+	"""
+	data = frappe.db.sql(sql_str, {"origin_process": origin_process}, as_dict=1)
 
 	if (len(data) == 1 and data[0].customer and data[0].customer == param_customer) or (len(data) == 1 and not data[0].customer):
 
@@ -860,9 +911,9 @@ def __get_item_customer(origin_process, param_customer, param_company):
 	sql_str = """
 		select parent as customer_id
 		from `tabParty Account`
-		where parent = '{customer_id}' and company = '{company_id}' and parentfield = 'accounts' and parenttype = 'Customer'
-	""".format(customer_id=res, company_id=param_company)
-	res_customer = frappe.db.sql(sql_str, as_dict=1)
+		where parent = %(customer_id)s and company = %(company_id)s and parentfield = 'accounts' and parenttype = 'Customer'
+	"""
+	res_customer = frappe.db.sql(sql_str, {"customer_id": res, "company_id": param_company}, as_dict=1)
 
 	if not res_customer:
 
@@ -877,20 +928,20 @@ def is_other_currency(doc_name, item_customer):
 		SELECT drb_so.name FROM
 			(select company, category, reference_1, year_week, currency, reference_2
 			from tabqp_tmp_sales_orders
-			where origin_process = '{origin_process}'
+			where origin_process = %(origin_process)s
 			group by  company, category, reference_1, year_week, currency, reference_2) as drb_temp
 		INNER JOIN
 			(select name, company, qp_category, qp_reference1, qp_year_week, currency, qp_reference2
 			from `tabSales Order`
-			where customer = '{customer}') as drb_so
+			where customer = %(customer)s) as drb_so
 			ON drb_temp.company = drb_so.company and drb_temp.category = drb_so.qp_category
 			and drb_temp.reference_1 = drb_so.qp_reference1
 			and drb_temp.year_week = drb_so.qp_year_week
 			and drb_temp.reference_2 = drb_so.qp_reference2
 		WHERE drb_temp.currency != drb_so.currency
-	""".format(origin_process=doc_name, customer=item_customer)
+	"""
 
-	rec_so = frappe.db.sql_list(so_sql)
+	rec_so = frappe.db.sql_list(so_sql, {"origin_process": doc_name, "customer": item_customer})
 
 	return rec_so and True or False, str(rec_so)
 
@@ -901,10 +952,10 @@ def get_list_price(company, product_id):
 		SELECT drb_def.default_price_list FROM `tabItem Default` as drb_def
 		INNER JOIN tabItem as drb_item on drb_def.parent =  drb_item.name
 		WHERE drb_def.parentfield = 'item_defaults' AND drb_def.parenttype = 'Item'
-		AND drb_def.company = '{company_name}' AND drb_def.parent = '{product}'
+		AND drb_def.company = %(company_name)s AND drb_def.parent = %(product)s
 		LIMIT 1;
-	""".format(company_name=company, product=product_id)
+	"""
 
-	rec_price_list = frappe.db.sql_list(so_sql)
+	rec_price_list = frappe.db.sql_list(so_sql, {"company_name": company, "product": product_id})
 
 	return rec_price_list and rec_price_list[0] or ''
