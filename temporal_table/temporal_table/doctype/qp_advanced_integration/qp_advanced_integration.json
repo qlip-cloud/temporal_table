@@ -47,7 +47,8 @@
    "options": "Starting\nActive\nCompleted\nFailed",
    "read_only": 1,
    "reqd": 1,
-   "search_index": 1
+   "search_index": 1,
+   "permlevel": 1
   },
   {
    "depends_on": "eval:((doc.__islocal&&doc.import_type=='qp_je')||(doc.import_type=='qp_je'))",
@@ -64,7 +65,8 @@
    "fieldtype": "Table",
    "label": "Import List",
    "options": "qp_Advanced_Integration_Status",
-   "read_only": 1
+   "read_only": 1,
+   "permlevel": 1
   },
   {
    "depends_on": "eval:((doc.__islocal&&doc.import_type=='qp_tso')||(doc.import_type=='qp_tso'))",
@@ -77,71 +79,98 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2022-12-15 08:12:24.609531",
+ "modified": "2026-11-23 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Temporal Table",
  "name": "qp_Advanced_Integration",
  "owner": "Administrator",
  "permissions": [
   {
-   "create": 1,
-   "delete": 1,
-   "email": 1,
-   "export": 1,
-   "print": 1,
-   "read": 1,
-   "report": 1,
    "role": "System Manager",
-   "share": 1,
-   "write": 1
-  },
-  {
+   "permlevel": 0,
+   "read": 1,
+   "write": 1,
    "create": 1,
    "delete": 1,
    "email": 1,
    "export": 1,
    "print": 1,
-   "read": 1,
    "report": 1,
-   "role": "Accounts User",
-   "share": 1,
-   "write": 1
+   "share": 1
   },
   {
-   "create": 1,
-   "delete": 1,
-   "email": 1,
-   "export": 1,
-   "print": 1,
-   "read": 1,
-   "report": 1,
    "role": "Accounts Manager",
-   "share": 1,
-   "write": 1
-  },
-  {
+   "permlevel": 0,
+   "read": 1,
+   "write": 1,
    "create": 1,
    "delete": 1,
    "email": 1,
    "export": 1,
    "print": 1,
-   "read": 1,
    "report": 1,
+   "share": 1
+  },
+  {
+   "role": "Accounts User",
+   "permlevel": 0,
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "report": 1,
+   "share": 1
+  },
+  {
    "role": "Customer",
-   "share": 1,
+   "permlevel": 0,
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "if_owner": 1,
+   "print": 1
+  },
+  {
+   "role": "Supplier",
+   "permlevel": 0,
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "if_owner": 1,
+   "print": 1
+  },
+  {
+   "role": "System Manager",
+   "permlevel": 1,
+   "read": 1,
    "write": 1
   },
   {
-   "create": 1,
-   "delete": 1,
-   "email": 1,
-   "export": 1,
-   "print": 1,
+   "role": "Accounts Manager",
+   "permlevel": 1,
    "read": 1,
-   "report": 1,
-   "role": "Sales User",
-   "share": 1,
    "write": 1
+  },
+  {
+   "role": "Accounts User",
+   "permlevel": 1,
+   "read": 1,
+   "write": 0
+  },
+  {
+   "role": "Customer",
+   "permlevel": 1,
+   "read": 1,
+   "write": 0
+  },
+  {
+   "role": "Supplier",
+   "permlevel": 1,
+   "read": 1,
+   "write": 0
   }
  ],
  "sort_field": "modified",
